@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Jet Tempur</title>
+<meta name="claude:search" content="Game pertempuran udara 3D berbahasa Indonesia. Pemain menerbangkan jet tempur dari kokpit, mengejar dan menembak pesawat musuh, dengan radar, skor, dan suara.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;color-scheme:dark;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+html,body{height:100%;margin:0}
+body{background:#000;color:#fff;font:600 15px system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+#game{position:relative;width:100%;height:100%;touch-action:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#hud{pointer-events:none}
+button{position:absolute;border:0;color:#fff;font:700 17px system-ui,sans-serif;touch-action:none}
+#fire{right:20px;bottom:24px;width:96px;height:96px;border-radius:50%;background:#d8392bcc}
+#start{inset:0;margin:auto;width:230px;height:64px;border-radius:12px;background:#d8392b}
+#stick{position:absolute;left:20px;bottom:24px;width:130px;height:130px;border-radius:50%;background:#ffffff26;border:2px solid #fff8;touch-action:none}
+#knob{position:absolute;left:40px;top:40px;width:50px;height:50px;border-radius:50%;background:#fffc;pointer-events:none}
+#msg{position:absolute;top:10px;left:0;right:0;text-align:center;pointer-events:none;text-shadow:0 1px 3px #000}
+</style>
+</head>
+<body>
+<div id="game">
+<canvas id="hud"></canvas>
+<div id="msg">Tembak jatuh musuh sebanyak mungkin.</div>
+<div id="stick"><div id="knob"></div></div>
+<button id="fire">TEMBAK</button>
+<button id="start">Mulai bertempur</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),game=$('game'),hud=$('hud'),g=hud.getContext('2d');
+const ren=new THREE.WebGLRenderer({antialias:true});game.prepend(ren.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x7fb6e8);scene.fog=new THREE.Fog(0x7fb6e8,800,5000);
+const cam=new THREE.PerspectiveCamera(72,1,1,9000);cam.rotation.order='YXZ';
+scene.add(new THREE.HemisphereLight(0xffffff,0x334422,1.1));
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+const mesh=(geo,c,parent=scene)=>{const m=new THREE.Mesh(geo,mat(c));parent.add(m);return m};
+const ground=mesh(new THREE.PlaneGeometry(20000,20000),0x46703c);ground.rotation.x=-Math.PI/2;
+const wrap=(v,c,w)=>c+((((v-c+w/2)%w)+w)%w)-w/2;
+const land=[],clouds=[];
+for(let i=0;i<350;i++){const h=10+Math.random()*90,m=mesh(new THREE.ConeGeometry(h*.8,h,5),i%3?0x2f5a2c:0x8a7a5a);m.position.set(Math.random()*8000-4000,h/2,Math.random()*8000-4000);land.push(m)}
+for(let i=0;i<90;i++){const m=mesh(new THREE.SphereGeometry(20+Math.random()*35,7,5),0xffffff);m.scale.y=.4;m.position.set(Math.random()*4000-2000,150+Math.random()*700,Math.random()*4000-2000);clouds.push(m)}
+function jet(){
+  const j=new THREE.Group();scene.add(j);
+  const b=mesh(new THREE.ConeGeometry(2.5,20,8),0x555b63,j);b.rotation.x=-Math.PI/2;
+  mesh(new THREE.BoxGeometry(18,.5,4),0x6b737d,j).position.z=4;
+  mesh(new THREE.BoxGeometry(8,.4,2.5),0x6b737d,j).position.z=9;
+  mesh(new THREE.BoxGeometry(.4,5,3),0xc0392b,j).position.set(0,3,8.5);
+  j.scale.setScalar(1.4);return j;
+}
+const me={p:new THREE.Vector3(),h:0,t:0};
+let foes=[],shots=[],run=false,hp=100,score=0,sx=0,sy=0,firing=false,cool=0,flash=0,last=0,ac,eng,noise,out;
+const V=(x,y,z)=>new THREE.Vector3(x,y,z),R=(a,b)=>a+Math.random()*(b-a);
+function place(f){f.p=me.p.clone().add(V(R(-700,700),R(-100,150),R(-900,-500)).applyAxisAngle(V(0,1,0),me.h));f.p.y=Math.max(80,f.p.y);f.dir=V(R(-1,1),0,R(-1,1)).normalize();f.cool=R(2,4);f.mode=R(2,5)}
+let units=[],base=null,touching=false,listening=false;
+function unit(type){const u=new THREE.Group();scene.add(u);const box=(w,h,d,c,x,y,z)=>mesh(new THREE.BoxGeometry(w,h,d),c,u).position.set(x,y,z);
+  if(type===0){for(const x of [-9,0,9]){box(2.5,6,2,0x5a4a2a,x,3,0);box(2,2,2,0xd9a066,x,7,0);box(.5,.5,5,0x111111,x+1.5,4,-1)}}
+  else if(type===1){box(12,4,18,0x4b5320,0,3,0);box(7,3,8,0x5d6630,0,6.5,0);box(1,1,13,0x222222,0,7,-9);box(14,2,19,0x222222,0,1,0)}
+  else{box(10,3,14,0x666a55,0,2,0);for(const x of [-3,0,3]){box(1.5,9,1.5,0xdddddd,x,8,0);box(1.6,2,1.6,0xd8392b,x,13,0)}}
+  return u}
+function drop(u){const q=V(R(-600,600),0,R(-1800,-600)).applyAxisAngle(V(0,1,0),me.h).add(me.p);q.y=0;u.m.position.copy(q);u.p=q.clone().setY(6)}
+function tilt(e){if(e.beta===null||touching||!run)return;const a=(screen.orientation&&screen.orientation.angle)||window.orientation||0;
+  let r=e.gamma,p=e.beta;if(a===90){r=e.beta;p=-e.gamma}else if(a===270||a===-90){r=-e.beta;p=e.gamma}
+  if(!base)base=[r,p];const f=v=>Math.abs(v)<.12?0:Math.max(-1,Math.min(1,v));sx=f((r-base[0])/25);sy=f((p-base[1])/20);$('knob').style.transform=`translate(${sx*40}px,${sy*40}px)`}
+async function sensor(){base=null;try{const D=window.DeviceOrientationEvent;if(D&&D.requestPermission&&await D.requestPermission()!=='granted')return;if(!listening){addEventListener('deviceorientation',tilt);listening=true}}catch(e){}}
+function reset(){me.p.set(0,300,0);me.h=me.t=0;hp=100;score=0;shots.forEach(s=>scene.remove(s.m));shots=[];foes.forEach(f=>scene.remove(f.m));foes=[1,2,3,4].map(()=>{const f={m:jet()};place(f);return f});units.forEach(u=>scene.remove(u.m));units=Array.from({length:18},(_,i)=>{const u={m:unit(i%3),type:i%3,cool:R(3,9)};drop(u);return u})}
+function sound(freq,dur,vol){if(!ac)return;const s=ac.createBufferSource(),f=ac.createBiquadFilter(),a=ac.createGain();s.buffer=noise;f.type='lowpass';f.frequency.value=freq;a.gain.setValueAtTime(vol,ac.currentTime);a.gain.exponentialRampToValueAtTime(.001,ac.currentTime+dur);s.connect(f).connect(a).connect(out);s.start();s.stop(ac.currentTime+dur)}
+function audio(){try{if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();out=ac.createGain();out.connect(ac.destination);noise=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;eng=ac.createOscillator();eng.type='sawtooth';eng.frequency.value=150;const a=ac.createGain();a.gain.value=.05;eng.connect(a).connect(out);eng.start();const s=ac.createBufferSource(),f=ac.createBiquadFilter(),w=ac.createGain();s.buffer=noise;s.loop=true;f.frequency.value=600;w.gain.value=.15;s.connect(f).connect(w).connect(out);s.start()}ac.resume();out.gain.value=1}catch(e){}}
+function shoot(from,dir,mine){const m=mesh(new THREE.SphereGeometry(mine?.9:1.4,6,4),mine?0xffee55:0xff4422);m.material.emissive.set(mine?0xaa8800:0xaa2200);m.position.copy(from);shots.push({m,v:dir.clone().multiplyScalar(mine?900:420),life:2,mine})}
+const forward=()=>V(0,0,-1).applyEuler(new THREE.Euler(me.t,me.h,0,'YXZ'));
+function step(dt){
+  me.h-=sx*1.3*dt;me.t=Math.max(-1,Math.min(1,me.t+sy*1.1*dt));
+  const fw=forward();me.p.addScaledVector(fw,130*dt);
+  if(me.p.y<25){me.p.y=25;me.t=.25;hp-=10;flash=.4}
+  cool-=dt;
+  if(firing&&cool<=0){cool=.12;let aim=fw;for(const f of [...foes,...units]){const to=f.p.clone().sub(me.p);if(to.length()<700&&to.normalize().angleTo(fw)<.1){aim=to;break}}shoot(me.p.clone().addScaledVector(fw,10).add(V(0,-3,0)),aim,true);sound(1800,.08,.3)}
+  for(const f of foes){
+    f.mode-=dt;if(f.mode<-4)f.mode=R(3,6);
+    const to=me.p.clone().sub(f.p),dist=to.length();to.normalize();
+    const want=f.mode>0&&dist>150?to.clone():f.dir.clone();
+    if(dist>1200)want.copy(to);
+    f.head=(f.head||f.dir.clone()).lerp(want,dt*.7).normalize();
+    f.p.addScaledVector(f.head,105*dt);f.p.y=Math.max(60,f.p.y);
+    f.m.position.copy(f.p);f.m.lookAt(f.p.clone().sub(f.head));
+    f.cool-=dt;if(f.cool<=0&&dist<600&&f.head.angleTo(to)<.3){f.cool=R(1.2,2.5);shoot(f.p.clone(),to,false)}
+  }
+  for(const u of units){const d=u.p.distanceTo(me.p);if(d>2200)drop(u);u.cool-=dt;
+    if(u.cool<=0&&d<900){const rocket=u.type===2;u.cool=rocket?R(6,10):R(3,6);shoot(u.p.clone().setY(14),me.p.clone().sub(u.p).normalize(),false);const s=shots[shots.length-1];if(rocket){s.home=true;s.life=6;s.v.setLength(190);s.m.scale.setScalar(2.5);sound(900,.7,.4)}else if(Math.random()<.6)s.v.applyAxisAngle(V(0,1,0),R(-.15,.15))}}
+  for(const s of shots){
+    if(s.home&&s.life>2)s.v.lerp(me.p.clone().sub(s.m.position).setLength(190),dt*.9);
+    const old=s.m.position.clone();s.m.position.addScaledVector(s.v,dt);s.life-=dt;
+    const seg=new THREE.Line3(old,s.m.position),hit=(c,r)=>seg.closestPointToPoint(c,true,V()).distanceTo(c)<r;
+    if(s.mine){for(const f of foes)if(s.life>0&&hit(f.p,20)){s.life=0;score++;sound(500,.9,1);flash=-.15;place(f);f.head=null}for(const u of units)if(s.life>0&&hit(u.p,18)){s.life=0;score++;sound(400,.9,1);flash=-.15;drop(u)}}
+    else if(hit(me.p,9)){s.life=0;hp-=9;flash=.4;sound(300,.4,.8)}
+    if(s.life<=0)scene.remove(s.m);
+  }
+  shots=shots.filter(s=>s.life>0);
+  if(hp<=0){hp=0;run=false;firing=false;if(out)out.gain.value=0;$('msg').textContent='Pesawat Anda jatuh. Skor: '+score;$('start').textContent='Main lagi';$('start').hidden=false}
+  else $('msg').textContent='Nyawa '+hp+'%   Skor '+score;
+}
+function draw(dt){
+  const w=hud.width=hud.clientWidth,h=hud.height=hud.clientHeight,cx=w/2,cy=h/2;
+  if(flash){g.fillStyle=flash>0?'rgba(255,0,0,.3)':'rgba(255,200,60,.35)';g.fillRect(0,0,w,h);flash=flash>0?Math.max(0,flash-dt):Math.min(0,flash+dt)}
+  g.strokeStyle='#4f8';g.lineWidth=2;g.beginPath();g.arc(cx,cy,22,0,7);g.moveTo(cx-34,cy);g.lineTo(cx-12,cy);g.moveTo(cx+12,cy);g.lineTo(cx+34,cy);g.stroke();
+  cam.updateMatrixWorld();
+  for(const f of foes){const q=f.p.clone().project(cam);if(q.z<1&&Math.abs(q.x)<1&&Math.abs(q.y)<1){g.strokeStyle='#f43';g.strokeRect((q.x+1)*cx-18,(1-q.y)*cy-18,36,36)}}
+  g.fillStyle='#0208';g.beginPath();g.arc(w-60,90,46,0,7);g.fill();g.fillStyle='#f54';
+  for(const f of foes){const d=f.p.clone().sub(me.p).applyAxisAngle(V(0,1,0),-me.h),l=Math.hypot(d.x,d.z),k=Math.min(1,l/1200)*42/(l||1);g.fillRect(w-63+d.x*k,87+d.z*k,6,6)}
+  for(const u of units){const q=u.p.clone().project(cam);if(q.z<1&&Math.abs(q.x)<1&&Math.abs(q.y)<1&&u.p.distanceTo(me.p)<1200){g.strokeStyle='#fd3';g.strokeRect((q.x+1)*cx-12,(1-q.y)*cy-12,24,24)}
+    const d=u.p.clone().sub(me.p).applyAxisAngle(V(0,1,0),-me.h);if(Math.hypot(d.x,d.z)<1200){g.fillStyle='#fd3';g.fillRect(w-62+d.x*.035,88+d.z*.035,4,4)}}
+  g.fillStyle='#14171b';g.beginPath();g.moveTo(0,h);g.lineTo(0,h*.86);g.quadraticCurveTo(cx,h*.74,w,h*.86);g.lineTo(w,h);g.fill();
+  g.strokeStyle='#14171b';g.lineWidth=14;g.beginPath();g.moveTo(0,h*.86);g.quadraticCurveTo(cx,-h*.25,w,h*.86);g.stroke();
+}
+function loop(t){
+  const dt=Math.min(.05,(t-last)/1000);last=t;
+  if(run)step(dt);
+  cam.position.copy(me.p);cam.rotation.set(me.t,me.h,-sx*.6);
+  ground.position.set(me.p.x,0,me.p.z);
+  for(const m of land){m.position.x=wrap(m.position.x,me.p.x,8000);m.position.z=wrap(m.position.z,me.p.z,8000)}
+  for(const m of clouds){m.position.x=wrap(m.position.x,me.p.x,4000);m.position.z=wrap(m.position.z,me.p.z,4000)}
+  const W=game.clientWidth,H=game.clientHeight;if(ren.domElement.clientWidth!==W||cam.aspect!==W/H){ren.setSize(W,H,false);cam.aspect=W/H;cam.updateProjectionMatrix()}
+  ren.render(scene,cam);draw(dt);requestAnimationFrame(loop);
+}
+const stick=$('stick'),clamp=v=>Math.max(-1,Math.min(1,v));
+function move(e){const r=stick.getBoundingClientRect();sx=clamp((e.clientX-r.left-65)/50);sy=clamp((e.clientY-r.top-65)/50);$('knob').style.transform=`translate(${sx*40}px,${sy*40}px)`}
+stick.onpointerdown=e=>{touching=true;stick.setPointerCapture(e.pointerId);move(e)};
+stick.onpointermove=e=>{if(stick.hasPointerCapture(e.pointerId))move(e)};
+stick.onpointerup=stick.onpointercancel=()=>{touching=false;sx=sy=0;$('knob').style.transform=''};
+const fire=$('fire');fire.onpointerdown=e=>{fire.setPointerCapture(e.pointerId);firing=true};fire.onpointerup=fire.onpointercancel=()=>firing=false;fire.oncontextmenu=e=>e.preventDefault();
+const keys={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+onkeydown=e=>{if(e.code==='Space'){firing=true;e.preventDefault()}const k=keys[e.key];if(k){if(k[0])sx=k[0];if(k[1])sy=k[1];e.preventDefault()}};
+onkeyup=e=>{if(e.code==='Space')firing=false;const k=keys[e.key];if(k){if(k[0])sx=0;if(k[1])sy=0}};
+$('start').onclick=()=>{sensor();audio();reset();run=true;$('start').hidden=true};
+reset();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
